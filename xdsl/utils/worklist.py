@@ -20,7 +20,7 @@ class Worklist(Generic[_T]):
     """
     The list of items to iterate over, used as a last-in-first-out stack.
     Items are added and removed at the end of the list.
-    Items that are `None` are meant to be discarded, and are used to
+    Items that are `_Missing` are meant to be discarded, and are used to
     keep removal of items O(1).
     """
 
@@ -47,10 +47,10 @@ class Worklist(Generic[_T]):
 
     def pop(self) -> _T | None:
         """Pop the item at the end of the worklist."""
-        # All `None` items at the end of the stack are discarded,
+        # All `_Missing` items at the end of the stack are discarded,
         # as they were removed previously.
         # We either return `None` if the stack is empty, or the last item
-        # that is not `None`.
+        # that is not `_Missing`.
         while self._stack:
             op = self._stack.pop()
             if op is not _Missing:
