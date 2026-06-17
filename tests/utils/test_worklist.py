@@ -1,5 +1,5 @@
 from xdsl.dialects import test
-from xdsl.pattern_rewriter import Worklist
+from xdsl.utils.worklist import Worklist
 
 
 def test_worklist_push_pop():
@@ -68,4 +68,14 @@ def test_worklist_remove():
     assert worklist.pop() is op3
     assert worklist.is_empty()
     assert worklist.pop() is None
+    assert worklist.is_empty()
+
+
+def test_worklist_non_default():
+    worklist = Worklist[int]()
+
+    worklist.push(1)
+    worklist.push(2)
+    assert worklist.pop() == 2
+    assert worklist.pop() == 1
     assert worklist.is_empty()
