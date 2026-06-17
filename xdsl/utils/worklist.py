@@ -8,9 +8,15 @@ from xdsl.ir import Operation
 _T = TypeVar("_T", default=Operation)
 
 
+class _Missing:
+    pass
+
+
 @dataclass(eq=False)
 class Worklist(Generic[_T]):
-    _stack: list[_T | None] = field(default_factory=list[_T | None], init=False)
+    _stack: list[_T | type[_Missing]] = field(
+        default_factory=list[_T | type[_Missing]], init=False
+    )
     """
     The list of items to iterate over, used as a last-in-first-out stack.
     Items are added and removed at the end of the list.
@@ -27,7 +33,7 @@ class Worklist(Generic[_T]):
 
     def is_empty(self) -> bool:
         """Check if the worklist is empty."""
-        while self._stack and self._stack[-1] is None:
+        while self._stack and self._stack[-1] is _Missing:
             self._stack.pop()
         return not bool(self._stack)
 
@@ -47,14 +53,14 @@ class Worklist(Generic[_T]):
         # that is not `None`.
         while self._stack:
             op = self._stack.pop()
-            if op is not None:
-                del self._map[op]
-                return op
+            if op is not _Missing:
+                del self._map[op]  # pyright: ignore
+                return op  # pyright: ignore
         return None
 
     def remove(self, item: _T):
         """Remove an item from the worklist."""
         if item in self._map:
             index = self._map[item]
-            self._stack[index] = None
+            self._stack[index] = _Missing
             del self._map[item]
