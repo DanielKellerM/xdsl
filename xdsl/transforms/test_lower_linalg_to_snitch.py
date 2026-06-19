@@ -14,6 +14,7 @@ from xdsl.dialects import builtin
 from xdsl.passes import ModulePass
 from xdsl.transforms import (
     canonicalize,
+    common_subexpression_elimination,
     convert_linalg_to_memref_stream,
     convert_memref_stream_to_loops,
     convert_memref_stream_to_snitch_stream,
@@ -63,6 +64,11 @@ LOWER_MEMREF_STREAM_TO_SNITCH_STREAM_PASSES: tuple[ModulePass, ...] = (
     convert_func_to_riscv_func.ConvertFuncToRiscvFuncPass(),
     convert_memref_stream_to_snitch_stream.ConvertMemRefStreamToSnitchStreamPass(),
     reconcile_unrealized_casts.ReconcileUnrealizedCastsPass(),
+    # CSE collapses the per-access address constants/arithmetic that
+    # convert-memref-to-riscv materializes inline for every load/store. Without
+    # it the GEMM inner loop spends ~73 scalar ops vs 13 FP ops (FPU util ~0.42);
+    # with it the scalar address calc hides under the frep (~0.87 on RTL).
+    common_subexpression_elimination.CommonSubexpressionElimination(),
 )
 
 LOWER_SNITCH_STREAM_TO_ASM_PASSES: tuple[ModulePass, ...] = (
@@ -75,6 +81,7 @@ LOWER_SNITCH_STREAM_TO_ASM_PASSES: tuple[ModulePass, ...] = (
     canonicalize.CanonicalizePass(),
     riscv_scf_loop_range_folding.RiscvScfLoopRangeFoldingPass(),
     canonicalize.CanonicalizePass(),
+    common_subexpression_elimination.CommonSubexpressionElimination(),
     riscv_allocate_registers.RISCVAllocateRegistersPass(add_regalloc_stats=True),
     canonicalize.CanonicalizePass(),
     convert_riscv_scf_to_riscv_cf.ConvertRiscvScfToRiscvCfPass(),
