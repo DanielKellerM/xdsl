@@ -515,8 +515,30 @@ class LowerArithTruncFOp(RewritePattern):
         raise NotImplementedError("TruncF is not supported")
 
 
+class RefuseFloatDivWithoutHardware(RewritePattern):
+    """The target FPU has no hardware float division/sqrt (a RISC-V FPU may omit it;
+    on Snitch it is the Xdiv_sqrt=false default). Emitting fdiv/fsqrt would trap at
+    runtime, so refuse loudly rather than silently miscompile."""
+
+    def match_and_rewrite(self, op: Operation, rewriter: PatternRewriter) -> None:
+        if not isinstance(op, arith.DivfOp):
+            return
+        raise NotImplementedError(
+            "arith.divf cannot be lowered: the target FPU has no hardware float "
+            "division (div/sqrt disabled, e.g. Snitch Xdiv_sqrt=false) -- fdiv would "
+            "trap at runtime. Use a reciprocal/Newton-Raphson sequence, or enable "
+            "div/sqrt in the cluster cfg."
+        )
+
+
+@dataclass(frozen=True)
 class ConvertArithToRiscvPass(ModulePass):
     name = "convert-arith-to-riscv"
+
+    # The target FPU provides hardware float division/sqrt. When false (e.g. Snitch
+    # with Xdiv_sqrt=false), arith.divf is refused instead of lowered to a trapping
+    # fdiv. Default true preserves behavior for every other target.
+    supports_div_sqrt: bool = True
 
     def apply(self, ctx: Context, op: ModuleOp) -> None:
         walker = PatternRewriteWalker(
@@ -536,7 +558,9 @@ class ConvertArithToRiscvPass(ModulePass):
                     LowerArithCmpi(),
                     lower_arith_addf,
                     lower_arith_subf,
-                    lower_arith_divf,
+                    lower_arith_divf
+                    if self.supports_div_sqrt
+                    else RefuseFloatDivWithoutHardware(),
                     LowerArithNegf(),
                     lower_arith_mulf,
                     LowerArithCmpf(),

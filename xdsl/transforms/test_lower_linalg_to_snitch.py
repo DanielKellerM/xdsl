@@ -126,6 +126,9 @@ class TestLowerLinalgToSnitchPass(ModulePass):
     # = snitch_sequencer.sv BufferDepth). 32 is the canonical default; a smaller cfg
     # value makes convert-riscv-scf-for-to-frep leave larger loop bodies scalar.
     sequencer_insns: int = 32
+    # The FPU has hardware float div/sqrt. False (Snitch Xdiv_sqrt=false) makes
+    # convert-arith-to-riscv refuse arith.divf rather than emit a trapping fdiv.
+    div_sqrt: bool = True
 
     def apply(self, ctx: Context, op: builtin.ModuleOp) -> None:
         if not self.ssr:
@@ -140,8 +143,9 @@ class TestLowerLinalgToSnitchPass(ModulePass):
 
     def _selected_passes(self) -> tuple[ModulePass, ...]:
         frep_t = convert_riscv_scf_for_to_frep.ConvertRiscvScfForToFrepPass
+        arith_t = convert_arith_to_riscv.ConvertArithToRiscvPass
         # Fast path: the canonical config returns the unmodified tuple (byte-identical).
-        if self.frep and self.sequencer_insns == 32:
+        if self.frep and self.sequencer_insns == 32 and self.div_sqrt:
             return TEST_LOWER_LINALG_TO_SNITCH_PASSES
         out: list[ModulePass] = []
         for p in TEST_LOWER_LINALG_TO_SNITCH_PASSES:
@@ -149,6 +153,8 @@ class TestLowerLinalgToSnitchPass(ModulePass):
                 if not self.frep:
                     continue  # FREP unsupported on this cluster -> scalar loop
                 out.append(frep_t(max_insns=self.sequencer_insns))
+            elif isinstance(p, arith_t):
+                out.append(arith_t(supports_div_sqrt=self.div_sqrt))
             else:
                 out.append(p)
         return tuple(out)
