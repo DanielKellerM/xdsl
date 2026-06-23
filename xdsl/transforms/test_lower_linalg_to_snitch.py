@@ -109,6 +109,37 @@ class TestLowerLinalgToSnitchPass(ModulePass):
 
     name = "test-lower-linalg-to-snitch"
 
+    # Cluster capability gates, cfg-derived (the Quidditch supports_ssr/supports_frep
+    # target attrs). frep=False drops convert-riscv-scf-for-to-frep, leaving the loop
+    # a scalar riscv_scf.for (the same body, just not run on the FREP sequencer).
+    #
+    # ssr=False is REJECTED, not silently lowered: the memref-stream interleaving
+    # (memref_stream_interleave, tuned for the ft0-ft2 streaming registers) stays on
+    # and, without streamify to consume it, overflows scalar FP register allocation
+    # ("Error allocating op"). A no-SSR scalar pipeline would need de-interleaving +
+    # validation, which is unbuilt -- so a cfg with xssr=false fails loud here rather
+    # than crash cryptically in regalloc or, worse, ship SSR code to a cluster that
+    # lacks SSR. TODO(cfg-target): a real no-SSR lowering path.
+    ssr: bool = True
+    frep: bool = True
+
     def apply(self, ctx: Context, op: builtin.ModuleOp) -> None:
-        for p in TEST_LOWER_LINALG_TO_SNITCH_PASSES:
+        if not self.ssr:
+            raise NotImplementedError(
+                "test-lower-linalg-to-snitch: ssr=false (cfg xssr=false) is not "
+                "supported -- the SSR-tuned interleaving overflows scalar FP register "
+                "allocation. A no-SSR scalar lowering path is unbuilt. (frep=false IS "
+                "supported.)"
+            )
+        for p in self._selected_passes():
             p.apply(ctx, op)
+
+    def _selected_passes(self) -> tuple[ModulePass, ...]:
+        if self.frep:
+            return TEST_LOWER_LINALG_TO_SNITCH_PASSES
+        frep_gated = convert_riscv_scf_for_to_frep.ConvertRiscvScfForToFrepPass
+        return tuple(
+            p
+            for p in TEST_LOWER_LINALG_TO_SNITCH_PASSES
+            if not isinstance(p, frep_gated)
+        )
