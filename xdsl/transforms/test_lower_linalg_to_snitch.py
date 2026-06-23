@@ -122,6 +122,10 @@ class TestLowerLinalgToSnitchPass(ModulePass):
     # lacks SSR. TODO(cfg-target): a real no-SSR lowering path.
     ssr: bool = True
     frep: bool = True
+    # FREP body-size bound = the sequencer ring depth (SNRT_NUM_SEQUENCER_INSNS,
+    # = snitch_sequencer.sv BufferDepth). 32 is the canonical default; a smaller cfg
+    # value makes convert-riscv-scf-for-to-frep leave larger loop bodies scalar.
+    sequencer_insns: int = 32
 
     def apply(self, ctx: Context, op: builtin.ModuleOp) -> None:
         if not self.ssr:
@@ -135,11 +139,16 @@ class TestLowerLinalgToSnitchPass(ModulePass):
             p.apply(ctx, op)
 
     def _selected_passes(self) -> tuple[ModulePass, ...]:
-        if self.frep:
+        frep_t = convert_riscv_scf_for_to_frep.ConvertRiscvScfForToFrepPass
+        # Fast path: the canonical config returns the unmodified tuple (byte-identical).
+        if self.frep and self.sequencer_insns == 32:
             return TEST_LOWER_LINALG_TO_SNITCH_PASSES
-        frep_gated = convert_riscv_scf_for_to_frep.ConvertRiscvScfForToFrepPass
-        return tuple(
-            p
-            for p in TEST_LOWER_LINALG_TO_SNITCH_PASSES
-            if not isinstance(p, frep_gated)
-        )
+        out: list[ModulePass] = []
+        for p in TEST_LOWER_LINALG_TO_SNITCH_PASSES:
+            if isinstance(p, frep_t):
+                if not self.frep:
+                    continue  # FREP unsupported on this cluster -> scalar loop
+                out.append(frep_t(max_insns=self.sequencer_insns))
+            else:
+                out.append(p)
+        return tuple(out)

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from itertools import chain
 
 from xdsl.context import Context
@@ -15,6 +16,13 @@ from xdsl.pattern_rewriter import (
 
 
 class ScfForLowering(RewritePattern):
+    def __init__(self, max_insns: int = 32):
+        # FREP buffers the loop body in a fixed ring (snitch_sequencer.sv
+        # BufferDepth, = SNRT_NUM_SEQUENCER_INSNS, default 32). A body exceeding it
+        # silently corrupts the buffer at runtime (no HW trap), so such a loop is
+        # left as a scalar riscv_scf.for instead.
+        self.max_insns = max_insns
+
     @op_type_rewrite_pattern
     def match_and_rewrite(self, op: riscv_scf.ForOp, rewriter: PatternRewriter) -> None:
         body_block = op.body.block
@@ -60,6 +68,15 @@ class ScfForLowering(RewritePattern):
         ):
             return
 
+        # 5. The body fits the FREP instruction buffer (counts the same
+        #    RISCVInstruction ops FrepOuterOp.max_inst does); a larger body would
+        #    overflow the sequencer ring buffer at runtime, so leave it scalar.
+        n_insns = sum(
+            1 for o in body_block.ops if isinstance(o, riscv.RISCVInstruction)
+        )
+        if n_insns > self.max_insns:
+            return
+
         rewriter.erase_block_argument(indvar)
         rewriter.replace_op(
             op,
@@ -84,6 +101,7 @@ class ScfYieldLowering(RewritePattern):
             rewriter.replace_op(op, riscv_snitch.FrepYieldOp(*op.operands))
 
 
+@dataclass(frozen=True)
 class ConvertRiscvScfForToFrepPass(ModulePass):
     """
     Converts all riscv_scf.for loops to riscv_snitch.frep_outer loops, if the loops pass
@@ -96,17 +114,21 @@ class ConvertRiscvScfForToFrepPass(ModulePass):
         a) riscv_snitch.read
         b) riscv_snitch.write
         c) builtin.unrealized_conversion_cast
+    5. The body fits the FREP instruction buffer (max_insns, = the sequencer ring
+       depth SNRT_NUM_SEQUENCER_INSNS); a larger body is left scalar.
 
     """
 
     name = "convert-riscv-scf-for-to-frep"
+
+    max_insns: int = 32
 
     def apply(self, ctx: Context, op: builtin.ModuleOp) -> None:
         PatternRewriteWalker(
             GreedyRewritePatternApplier(
                 [
                     ScfYieldLowering(),
-                    ScfForLowering(),
+                    ScfForLowering(self.max_insns),
                 ]
             ),
             apply_recursively=False,
